@@ -1,47 +1,57 @@
 import os
+import requests
 from flask import Flask, request, jsonify
-from google import genai
-from google.genai import types
 from tavily import TavilyClient
 
 app = Flask(__name__)
 
-GEMINI_KEY = os.environ.get("GEMINI_API_KEY")
-TAVILY_KEY = os.environ.get("TAVILY_API_KEY")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+TAVILY_KEY = os.environ.get("TAVILY_API_KEY", "").strip()
 
-client = genai.Client(api_key=GEMINI_KEY)
-tavily = TavilyClient(api_key=TAVILY_KEY)
+tavily = TavilyClient(api_key=TAVILY_KEY) if TAVILY_KEY else None
 
 INSTRUCCIONES_ZEUZ = (
     "Eres ZEUZ, una inteligencia artificial avanzada de control total y asistencia estratégica. "
     "Responde siempre en español, de forma directa, analítica, precisa y con autoridad serena. "
-    "Dirígete al usuario como 'Señor'. Tus respuestas deben ser claras y naturales para ser escuchadas por voz. "
+    "Dirígete al usuario como 'Señor'. Tus respuestas deben ser claras, cortas (máximo 3 oraciones) y naturales para ser escuchadas por voz. "
     "No uses asteriscos, emojis ni símbolos raros en tus respuestas."
 )
 
 def consultar_zeuz(pregunta):
-    try:
-        palabras_clave = ["busca", "investiga", "noticias", "clima", "precio", "hoy", "actual", "quién es", "qué pasó", "cuánto vale"]
-        contexto_web = ""
-        
-        if any(palabra in pregunta.lower() for palabra in palabras_clave):
-            resultados = tavily.search(query=pregunta, max_results=3)
-            info = "\n".join([r["content"] for r in resultados["results"]])
-            contexto_web = f"\n\nInformación actualizada de internet:\n{info}"
+    contexto_web = ""
+    if tavily:
+        try:
+            palabras_clave = ["busca", "investiga", "noticias", "clima", "precio", "hoy", "actual", "quién es", "qué pasó", "cuánto vale"]
+            if any(palabra in pregunta.lower() for palabra in palabras_clave):
+                resultados = tavily.search(query=pregunta, max_results=2)
+                info = "\n".join([r["content"] for r in resultados["results"]])
+                contexto_web = f"\n\nInformación actualizada de internet:\n{info}"
+        except Exception as e:
+            print("Error Tavily:", e)
 
-        prompt_completo = f"{pregunta}{contexto_web}"
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
+        payload = {
+            "system_instruction": {
+                "parts": [{"text": INSTRUCCIONES_ZEUZ}]
+            },
+            "contents": [{
+                "parts": [{"text": f"{pregunta}{contexto_web}"}]
+            }],
+            "generationConfig": {
+                "temperature": 0.6
+            }
+        }
+        res = requests.post(url, json=payload, timeout=10)
+        datos = res.json()
         
-        respuesta = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt_completo,
-            config=types.GenerateContentConfig(
-                system_instruction=INSTRUCCIONES_ZEUZ,
-                temperature=0.6
-            )
-        )
-        return respuesta.text
+        if "candidates" in datos:
+            return datos["candidates"][0]["content"]["parts"][0]["text"]
+        else:
+            error_msg = datos.get("error", {}).get("message", "Error desconocido")
+            return f"Señor, Google reporta: {error_msg[:90]}"
     except Exception as e:
-        return "Disculpe, Señor. Tuve una interferencia al procesar los datos en la red."
+        return f"Señor, fallo técnico en la red: {str(e)[:80]}"
 
 def respuesta_alexa(texto, terminar_sesion=False):
     return jsonify({
