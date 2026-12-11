@@ -1,5 +1,4 @@
 flask
-ask-sdk-core
 google-genai
 tavily-python
 gunicorn
