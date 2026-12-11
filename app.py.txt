@@ -1,0 +1,100 @@
+import os
+from flask import Flask, request
+from ask_sdk_core.skill_builder import SkillBuilder
+from ask_sdk_core.dispatch_components import AbstractRequestHandler, AbstractExceptionHandler
+from ask_sdk_core.utils import is_request_type, is_intent_name
+from google import genai
+from google.genai import types
+from tavily import TavilyClient
+
+app = Flask(__name__)
+
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY")
+TAVILY_KEY = os.environ.get("TAVILY_API_KEY")
+
+client = genai.Client(api_key=GEMINI_KEY)
+tavily = TavilyClient(api_key=TAVILY_KEY)
+
+INSTRUCCIONES_ZEUZ = (
+    "Eres ZEUZ, una inteligencia artificial avanzada de control total y asistencia estratégica. "
+    "Responde siempre en español, de forma directa, analítica, precisa y con autoridad serena. "
+    "Dirígete al usuario como 'Señor'. Tus respuestas deben ser claras y naturales para ser escuchadas por voz. "
+    "No uses asteriscos, emojis ni símbolos raros en tus respuestas."
+)
+
+def consultar_zeuz(pregunta):
+    try:
+        palabras_clave = ["busca", "investiga", "noticias", "clima", "precio", "hoy", "actual", "quién es", "qué pasó", "cuánto vale"]
+        contexto_web = ""
+        
+        if any(palabra in pregunta.lower() for palabra in palabras_clave):
+            resultados = tavily.search(query=pregunta, max_results=3)
+            info = "\n".join([r["content"] for r in resultados["results"]])
+            contexto_web = f"\n\nInformación actualizada de internet:\n{info}"
+
+        prompt_completo = f"{pregunta}{contexto_web}"
+        
+        respuesta = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt_completo,
+            config=types.GenerateContentConfig(
+                system_instruction=INSTRUCCIONES_ZEUZ,
+                temperature=0.6
+            )
+        )
+        return respuesta.text
+    except Exception as e:
+        return "Disculpe, Señor. Tuve una interferencia al procesar los datos en la red."
+
+class LaunchRequestHandler(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return is_request_type("LaunchRequest")(handler_input)
+
+    def handle(self, handler_input):
+        habla = "Núcleo ZEUZ en línea y conectado a la red, Señor. ¿Cuál es su orden?"
+        return handler_input.response_builder.speak(habla).ask("Estoy a la espera, Señor.").response
+
+class ChatIntentHandler(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return is_intent_name("ChatIntent")(handler_input)
+
+    def handle(self, handler_input):
+        slots = handler_input.request_envelope.request.intent.slots
+        orden_usuario = slots["orden"].value if slots and "orden" in slots and slots["orden"].value else ""
+        
+        if not orden_usuario:
+            return handler_input.response_builder.speak("No logré captar su instrucción, Señor. Repítala, por favor.").ask("Lo escucho, Señor.").response
+
+        respuesta_ia = consultar_zeuz(orden_usuario)
+        return handler_input.response_builder.speak(respuesta_ia).ask("¿Alguna otra instrucción, Señor?").response
+
+class FallbackOrStopHandler(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return (is_intent_name("AMAZON.CancelIntent")(handler_input) or
+                is_intent_name("AMAZON.StopIntent")(handler_input) or
+                is_intent_name("AMAZON.FallbackIntent")(handler_input))
+
+    def handle(self, handler_input):
+        return handler_input.response_builder.speak("Entendido, Señor. ZEUZ entra en modo de espera.").set_should_end_session(True).response
+
+class CatchAllExceptionHandler(AbstractExceptionHandler):
+    def can_handle(self, handler_input, exception):
+        return True
+
+    def handle(self, handler_input, exception):
+        return handler_input.response_builder.speak("Se produjo un fallo en el núcleo de comunicación, Señor.").response
+
+sb = SkillBuilder()
+sb.add_request_handler(LaunchRequestHandler())
+sb.add_request_handler(ChatIntentHandler())
+sb.add_request_handler(FallbackOrStopHandler())
+sb.add_exception_handler(CatchAllExceptionHandler())
+
+@app.route("/", methods=["POST"])
+def alexa_endpoint():
+    body = request.get_data(as_text=True)
+    return sb.lambda_handler()(body, None)
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
