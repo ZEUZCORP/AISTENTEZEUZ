@@ -30,7 +30,7 @@ def consultar_zeuz(pregunta):
             print("Error Tavily:", e)
 
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
         payload = {
             "system_instruction": {
                 "parts": [{"text": INSTRUCCIONES_ZEUZ}]
