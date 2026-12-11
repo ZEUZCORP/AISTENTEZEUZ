@@ -1,8 +1,5 @@
 import os
-from flask import Flask, request
-from ask_sdk_core.skill_builder import SkillBuilder
-from ask_sdk_core.dispatch_components import AbstractRequestHandler, AbstractExceptionHandler
-from ask_sdk_core.utils import is_request_type, is_intent_name
+from flask import Flask, request, jsonify
 from google import genai
 from google.genai import types
 from tavily import TavilyClient
@@ -46,54 +43,54 @@ def consultar_zeuz(pregunta):
     except Exception as e:
         return "Disculpe, Señor. Tuve una interferencia al procesar los datos en la red."
 
-class LaunchRequestHandler(AbstractRequestHandler):
-    def can_handle(self, handler_input):
-        return is_request_type("LaunchRequest")(handler_input)
+def respuesta_alexa(texto, terminar_sesion=False):
+    return jsonify({
+        "version": "1.0",
+        "response": {
+            "outputSpeech": {
+                "type": "PlainText",
+                "text": texto
+            },
+            "reprompt": {
+                "outputSpeech": {
+                    "type": "PlainText",
+                    "text": "¿Alguna otra orden, Señor?"
+                }
+            },
+            "shouldEndSession": terminar_sesion
+        }
+    })
 
-    def handle(self, handler_input):
-        habla = "Núcleo ZEUZ en línea y conectado a la red, Señor. ¿Cuál es su orden?"
-        return handler_input.response_builder.speak(habla).ask("Estoy a la espera, Señor.").response
-
-class ChatIntentHandler(AbstractRequestHandler):
-    def can_handle(self, handler_input):
-        return is_intent_name("ChatIntent")(handler_input)
-
-    def handle(self, handler_input):
-        slots = handler_input.request_envelope.request.intent.slots
-        orden_usuario = slots["orden"].value if slots and "orden" in slots and slots["orden"].value else ""
-        
-        if not orden_usuario:
-            return handler_input.response_builder.speak("No logré captar su instrucción, Señor. Repítala, por favor.").ask("Lo escucho, Señor.").response
-
-        respuesta_ia = consultar_zeuz(orden_usuario)
-        return handler_input.response_builder.speak(respuesta_ia).ask("¿Alguna otra instrucción, Señor?").response
-
-class FallbackOrStopHandler(AbstractRequestHandler):
-    def can_handle(self, handler_input):
-        return (is_intent_name("AMAZON.CancelIntent")(handler_input) or
-                is_intent_name("AMAZON.StopIntent")(handler_input) or
-                is_intent_name("AMAZON.FallbackIntent")(handler_input))
-
-    def handle(self, handler_input):
-        return handler_input.response_builder.speak("Entendido, Señor. ZEUZ entra en modo de espera.").set_should_end_session(True).response
-
-class CatchAllExceptionHandler(AbstractExceptionHandler):
-    def can_handle(self, handler_input, exception):
-        return True
-
-    def handle(self, handler_input, exception):
-        return handler_input.response_builder.speak("Se produjo un fallo en el núcleo de comunicación, Señor.").response
-
-sb = SkillBuilder()
-sb.add_request_handler(LaunchRequestHandler())
-sb.add_request_handler(ChatIntentHandler())
-sb.add_request_handler(FallbackOrStopHandler())
-sb.add_exception_handler(CatchAllExceptionHandler())
+@app.route("/", methods=["GET"])
+def inicio():
+    return "Núcleo ZEUZ operativo al 100%.", 200
 
 @app.route("/", methods=["POST"])
 def alexa_endpoint():
-    body = request.get_data(as_text=True)
-    return sb.lambda_handler()(body, None)
+    data = request.get_json(silent=True) or {}
+    req = data.get("request", {})
+    req_type = req.get("type", "")
+
+    if req_type == "LaunchRequest":
+        return respuesta_alexa("Núcleo ZEUZ en línea y conectado a la red, Señor. ¿Cuál es su orden?")
+
+    elif req_type == "IntentRequest":
+        intent = req.get("intent", {})
+        intent_name = intent.get("name", "")
+
+        if intent_name in ["AMAZON.CancelIntent", "AMAZON.StopIntent"]:
+            return respuesta_alexa("Entendido, Señor. ZEUZ entra en modo de espera.", terminar_sesion=True)
+
+        slots = intent.get("slots", {})
+        orden_usuario = slots.get("orden", {}).get("value", "")
+
+        if not orden_usuario:
+            return respuesta_alexa("No logré captar su instrucción, Señor. Repítala, por favor.")
+
+        respuesta_ia = consultar_zeuz(orden_usuario)
+        return respuesta_alexa(respuesta_ia)
+
+    return respuesta_alexa("Estoy a su disposición, Señor.")
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
